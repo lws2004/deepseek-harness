@@ -29,6 +29,8 @@ tmp/
 .DS_Store
 .idea
 mise.toml
+# Local DSH profiles kept in this checkout.
+profiles/
 dist-exe/
 /dist/
 apps/desktop/.desktop-build/
