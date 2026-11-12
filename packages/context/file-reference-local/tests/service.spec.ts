@@ -210,4 +210,20 @@ describe('LocalFileReferenceService', () => {
     })
     await expect(fiber.dispose()).resolves.toBeUndefined()
   })
+
+  it('tolerates a fiber whose dispose returns undefined synchronously', async () => {
+    // Regression: `ctx.inject` returns a fiber whose `dispose()` may return
+    // `undefined` when teardown completes synchronously. `fiber.dispose().catch(...)`
+    // then throws `Cannot read properties of undefined (reading 'catch')` inside the
+    // `agent/disposed` listener, so keep the call wrapped in `Promise.resolve`.
+    const ctx = await harness()
+    const fiber = ctx.plugin(LocalFileReferenceService)
+    await fiber
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    vi.spyOn(ctx, 'inject').mockReturnValue({ dispose: () => undefined } as never)
+    const { dispose } = await stubAgent(ctx, 'sync-dispose')
+    await dispose()
+    expect(warn).not.toHaveBeenCalled()
+    await expect(fiber.dispose()).resolves.toBeUndefined()
+  })
 })
