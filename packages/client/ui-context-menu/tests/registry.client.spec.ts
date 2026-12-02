@@ -1,10 +1,11 @@
+import { runInNewContext } from 'node:vm'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { describe, expect, it, vi } from 'vitest'
 import { MenuRegistry } from '../src/client/registry.ts'
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
-  interface ContextMenuTargetMap { extension: { readonly id: string } }
+  interface ContextMenuTargetMap { extension: { readonly id: string }; registryHeader: { readonly id: string } }
 }
 const target = { kind: 'extension' as const, value: { id: 'clicked' } }
 
@@ -16,6 +17,35 @@ function deferred<T>() {
 }
 
 describe('menu contribution lifecycle', () => {
+  it('publishes registered kinds immediately through one stable source without resolving actions', () => {
+    const registry = new MenuRegistry(vi.fn()), resolve = vi.fn(() => [])
+    const source = registry.registeredKinds
+    const changed = vi.fn()
+    const detach = source.subscribe(changed)
+    expect(source.getSnapshot()).toEqual([])
+    const first = registry.register({ id: 'first', target: 'registryHeader', order: 0, resolve })
+    expect(source.getSnapshot()).toEqual(['registryHeader'])
+    const snapshot = source.getSnapshot()
+    const second = registry.register({ id: 'second', target: 'registryHeader', order: 0, resolve })
+    expect(source.getSnapshot()).toBe(snapshot)
+    first(); first()
+    expect(source.getSnapshot()).toBe(snapshot)
+    const other = registry.register({ id: 'other', target: 'session', order: 0, resolve })
+    expect(source.getSnapshot()).toEqual(['registryHeader', 'session'])
+    second()
+    expect(source.getSnapshot()).toEqual(['session'])
+    other()
+    expect(source.getSnapshot()).toEqual([])
+    registry.register({ id: 'replacement', target: 'registryHeader', order: 0, resolve })
+    expect(registry.registeredKinds).toBe(source)
+    expect(source.getSnapshot()).toEqual(['registryHeader'])
+    registry.dispose()
+    expect(source.getSnapshot()).toEqual([])
+    expect(changed).toHaveBeenCalledTimes(6)
+    expect(resolve).not.toHaveBeenCalled()
+    detach()
+  })
+
   it('orders independently resolved contributions and executes the captured target once', async () => {
     const failure = vi.fn(), run = vi.fn()
     const registry = new MenuRegistry(failure)
@@ -29,6 +59,22 @@ describe('menu contribution lifecycle', () => {
     expect(JSON.parse(JSON.stringify(menu.source.getSnapshot()))).toEqual(menu.source.getSnapshot())
     menu.select('first/open'); menu.select('first/open')
     expect(run).toHaveBeenCalledExactlyOnceWith('clicked')
+    expect(failure).not.toHaveBeenCalled()
+    registry.dispose()
+  })
+
+  it('waits for a pending answer created in another realm', async () => {
+    // A script-isolated provider returns its own window's Promise.
+    const ForeignPromise = runInNewContext('Promise') as PromiseConstructor
+    expect(ForeignPromise).not.toBe(Promise)
+    const failure = vi.fn()
+    const registry = new MenuRegistry(failure)
+    const answer = ForeignPromise.resolve<readonly MenuAction[]>([{ id: 'open', label: 'Isolated' }])
+    registry.register({ id: 'isolated', target: 'extension', order: 0, resolve: () => answer })
+    const menu = registry.resolve(target)
+    expect(menu.source.getSnapshot()).toEqual([])
+    await menu.ready
+    expect(menu.source.getSnapshot().map(x => x.id)).toEqual(['isolated/open'])
     expect(failure).not.toHaveBeenCalled()
     registry.dispose()
   })
@@ -65,6 +111,21 @@ describe('menu contribution lifecycle', () => {
     expect(next.source.getSnapshot()[0]?.id).toBe('new/b')
     first.dispose(); next.dispose(); registry.dispose()
     expect(() => registry.resolve(target)).toThrow('disposed')
+  })
+
+  it('replaces synchronous observed actions and retires their previous callbacks', () => {
+    const source = createSnapshotStore('first'), run = vi.fn()
+    const registry = new MenuRegistry(vi.fn())
+    registry.register({ id: 'changing', target: 'extension', order: 0, observe: () => [source],
+      resolve: () => [{ id: source.getSnapshot(), label: source.getSnapshot(), run }] })
+    const menu = registry.resolve(target)
+    source.set('second')
+    expect(menu.source.getSnapshot().map(action => action.id)).toEqual(['changing/second'])
+    menu.select('changing/first')
+    expect(run).not.toHaveBeenCalled()
+    menu.select('changing/second')
+    expect(run).toHaveBeenCalledOnce()
+    registry.dispose()
   })
 
   it('contains provider failure and rejects duplicate contributions without corrupting other actions', async () => {
@@ -131,7 +192,7 @@ describe('menu contribution lifecycle', () => {
 
 it('omits a provider that misses its deadline and ignores its late result', async () => {
   vi.useFakeTimers()
-  const failed = vi.fn(), registry = new MenuRegistry(failed, 50)
+  const failed = vi.fn(), registry = new MenuRegistry(failed, () => 50)
   const waiting = deferred<readonly MenuAction[]>()
   let signal!: AbortSignal
   registry.register({ id: 'slow', target: 'extension', order: 0, resolve: (_target, value) => { signal = value; return waiting.promise } })

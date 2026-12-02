@@ -170,6 +170,11 @@ export function createViewerFork(input: ViewerForkDeps): ViewerFork {
         body: { error: 'fork-session-required', message: 'a fork request must name the session it branches from' },
       }
     }
+    // A viewer's child is an ordinary Session the owner sees in the left sidebar: an `origin` would hide it
+    // from the owner's lists, so the field is refused before an operation is reserved or the owner is asked.
+    if (viewerRequestTarget(body)?.origin !== undefined) {
+      return { status: 400, body: { error: 'fork-origin-unsupported', message: 'a viewer fork cannot set an origin' } }
+    }
     const atSeq = requestedBoundary(body)
     const request: ForkRequest = {
       shareId,
@@ -563,7 +568,7 @@ export function createViewerFork(input: ViewerForkDeps): ViewerFork {
         continue
       }
       // `session/control` carries one baseline block per Session the controller let this reader see. A later
-      // frame replaces one projection key, and this one is never replaced by the owner's own registry.
+      // frame replaces only the projection keys it lists, and the owner's own registry never lists this one.
       const value = isRecord(frame.value) ? frame.value : undefined
       const projections = value !== undefined && isRecord(value.projections) ? value.projections : undefined
       if (frame.type !== 'baseline' || value === undefined || projections === undefined) {

@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../desktop-host"
+    },
+    {
+      "path": "../../packages/shared-texture/shared-texture/tsconfig.host.json"
+    },
+    {
       "path": "../../packages/boot/app-boot"
     },
     {
@@ -18,7 +24,7 @@
       "path": "../../packages/util/home-paths"
     },
     {
-      "path": "../../packages/credentials/deepseek-account"
+      "path": "../../packages/account/deepseek-account"
     },
     {
       "path": "../../packages/api/gateway/tsconfig.host.json"
@@ -42,7 +48,13 @@
       "path": "../../packages/util/file-drag"
     },
     {
+      "path": "../../packages/client/ui-settings-general/tsconfig.host.json"
+    },
+    {
       "path": "../../packages/client/ui-file-actions"
+    },
+    {
+      "path": "../../packages/util/values"
     }
   ],
   "exclude": [

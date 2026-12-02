@@ -1,6 +1,6 @@
 /** Quote action rendered through the Chat text-interaction Slot. */
 import { useEffect } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './QuoteSelection.module.css'
 
 /**
@@ -11,7 +11,7 @@ import css from './QuoteSelection.module.css'
 export function QuoteSelectionAction({ dismiss, readText, clearSelection, inputActions, useSession, t }:
 PropsRuntime<'conversation.chat.text-interaction'> & PropsLocale<'messageQuotes'>) {
   const enabled = useSession(s => !s.removed && (s.subagent === null
-    || (s.subagent.address.mode === 'continuable' && s.subagent.parentAvailable === true)))
+    || s.subagent.address.mode === 'continuable'))
   useEffect(() => {
     if (!enabled) dismiss()
   }, [enabled, dismiss])

@@ -1,1 +1,1 @@
-- button "立即启用" [disabled]
+- status: 正在应用 自动电脑操作 的更改

@@ -2,10 +2,10 @@
 import { createRef, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { Button, ConnectionIndicator, Input, Menu, MenuItemButton, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
-import { POINTER_GRACE_MS } from '../src/pointer-grace.ts'
-import { focusWithoutRing } from '../src/focus.ts'
-import buttonCss from '../src/Button.module.css'
+import { Button, ConnectionIndicator, Input, Menu, MenuItemButton, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { POINTER_GRACE_MS } from '../src/client/pointer-grace.ts'
+import { focusWithoutRing } from '../src/client/focus.ts'
+import buttonCss from '../src/client/Button.module.css'
 
 afterEach(cleanup)
 
@@ -32,7 +32,7 @@ describe('isMobileDevice', () => {
         else Object.defineProperty(navigator, name, descriptor)
       })
     }
-    const { isMobileDevice } = await import('../src/focus.ts')
+    const { isMobileDevice } = await import('../src/client/focus.ts')
     expect(isMobileDevice()).toBe(mobile)
   })
 
@@ -41,16 +41,16 @@ describe('isMobileDevice', () => {
     const desktopUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
     const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(mobile ? mobileUA : desktopUA)
     onTestFinished(() => { ua.mockRestore() })
-    const first = await import('../src/focus.ts')
+    const first = await import('../src/client/focus.ts')
     expect(first.isMobileDevice()).toBe(mobile)
 
     ua.mockReturnValue(mobile ? desktopUA : mobileUA)
-    const other = await import('@deepseek-ai/dsh-client-ui-primitives/src/focus.ts')
+    const other = await import('@deepseek-ai/dsh-client-ui-primitives/src/client/focus.ts')
     expect(other.isMobileDevice()).toBe(mobile)
     expect(ua).toHaveBeenCalledTimes(1)
 
     vi.resetModules()
-    const reloaded = await import('../src/focus.ts')
+    const reloaded = await import('../src/client/focus.ts')
     expect(reloaded.isMobileDevice()).toBe(!mobile)
     expect(ua).toHaveBeenCalledTimes(2)
   })
@@ -173,6 +173,11 @@ describe('MenuItemButton', () => {
 })
 
 describe('Menu', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+    vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-backdrop-filter' })
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
   const items = [
     { id: 'a', label: 'Alpha' },
     { id: 'b', label: 'Beta', disabled: true },
@@ -424,6 +429,48 @@ describe('Menu', () => {
     outside.remove()
   })
 
+  it.each([false, true])('keeps child buttons and explained rows in the walk with search %s', (withSearch) => {
+    const onClose = vi.fn()
+    const onSelect = vi.fn()
+    const onRetry = vi.fn()
+    render(<Menu open autoFocus anchor={<button type="button">trigger</button>} onClose={onClose}
+      items={[{ id: 'unavailable', label: 'Unavailable', disabled: true }, { id: 'copy', label: 'Copy' }]}
+      footer={[{ id: 'add', label: 'Add workspace' }]} onSelect={onSelect}
+      search={withSearch ? { label: 'Filter actions', clearLabel: 'Clear filter', value: '', onChange: () => {} } : undefined}>
+      <button type="button" onClick={onRetry}>Retry</button>
+      <MenuItemButton disabled disabledReason="Waiting for access" onSelect={onSelect}>Locked</MenuItemButton>
+    </Menu>)
+    const trigger = screen.getByRole('button', { name: 'trigger' })
+    const copy = screen.getByRole('menuitem', { name: 'Copy' })
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    const locked = screen.getByRole('menuitem', { name: 'Locked' })
+    const add = screen.getByRole('menuitem', { name: 'Add workspace' })
+    if (withSearch) expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    else expect(document.activeElement).toBe(copy)
+
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Tab' })
+    expect(document.activeElement).toBe(copy)
+    fireEvent.keyDown(copy, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(retry)
+    expect(fireEvent.keyDown(retry, { key: 'Tab' })).toBe(true)
+    fireEvent.click(retry)
+    expect(onRetry).toHaveBeenCalledOnce()
+    fireEvent.keyDown(retry, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(locked)
+    fireEvent.keyDown(locked, { key: 'Home' })
+    expect(document.activeElement).toBe(copy)
+    fireEvent.keyDown(copy, { key: 'End' })
+    expect(document.activeElement).toBe(add)
+    fireEvent.keyDown(add, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(copy)
+    act(() => { locked.focus() })
+    fireEvent.keyDown(locked, { key: 'Tab' })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('walks the list with the arrows without autoFocus, wrapping at both ends', () => {
     const onClose = vi.fn()
     const rows = [
@@ -596,9 +643,9 @@ describe('Menu', () => {
     expect(screen.getByRole('menuitem', { name: 'Sub' })).toBeDefined()
     fireEvent.focus(screen.getByRole('menuitem', { name: 'Row' }))
     expect(screen.queryByRole('menuitem', { name: 'Sub' })).toBeNull()
-    fireEvent.mouseEnter(parent.parentElement as HTMLElement)
+    fireEvent.pointerEnter(parent.parentElement as HTMLElement)
     expect(screen.getByRole('menuitem', { name: 'Sub' })).toBeDefined()
-    fireEvent.mouseOver(screen.getByRole('menuitem', { name: 'Row' }))
+    fireEvent.pointerOver(screen.getByRole('menuitem', { name: 'Row' }))
     expect(screen.queryByRole('menuitem', { name: 'Sub' })).toBeNull()
   })
 
@@ -630,74 +677,124 @@ describe('Menu', () => {
     fireEvent.click(parent)
     expect(onSelect).not.toHaveBeenCalled()
     fireEvent.focus(parent)
-    fireEvent.mouseEnter(wrap)
+    fireEvent.pointerEnter(wrap)
     expect(screen.getByTestId('sub-ic')).toBeDefined()
     expect(screen.getByRole('menuitem', { name: 'Create ok' }).getAttribute('aria-keyshortcuts')).toBe('Meta+N')
     expect(screen.getByRole('menuitem', { name: 'Create ok' }).querySelectorAll('kbd')).toHaveLength(2)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Create ok' }))
     expect(onSelect).toHaveBeenCalledWith('ok')
-    fireEvent.mouseLeave(wrap)
+    fireEvent.focus(plain)
     expect(screen.queryByRole('menuitem', { name: 'Create ok' })).toBeNull()
   })
 
-  it('portal mode prefers getAnchorRect over measuring its own wrapper', () => {
-    const rect = { left: 40, right: 72, top: 100, bottom: 128, width: 32, height: 28, x: 40, y: 100, toJSON: () => ({}) } as DOMRect
-    render(
-      <Menu
-        portal
-        open
-        getAnchorRect={() => rect}
-        anchor={null}
-        items={items}
-        onSelect={() => {}}
-        onClose={() => {}}
-      />)
+  it('anchors a portal menu to an external element and restores its anchor name', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    const view = render(<><button ref={anchor} style={{ anchorName: '--existing-anchor' }}>External</button>
+      <Menu portal open anchorRef={anchor} anchor={null} items={items} onClose={() => {}} /></>)
     const menu = screen.getByRole('menu')
-    // side=bottom, align=start: below the host-supplied rect, left-aligned.
-    expect(menu.style.left).toBe('40px')
-    expect(menu.style.top).toBe('132px')
+    expect(menu.style.positionAnchor).not.toBe('')
+    expect(menu.style.positionAnchor).toBe(anchor.current?.style.anchorName)
+    expect(menu.style.positionAnchor).not.toBe('--existing-anchor')
+    expect(menu.style.left).toBe('')
+    expect(menu.style.top).toBe('')
+    view.rerender(<><button ref={anchor} style={{ anchorName: '--existing-anchor' }}>External</button>
+      <Menu portal open={false} anchorRef={anchor} anchor={null} items={items} onClose={() => {}} /></>)
+    expect(anchor.current?.style.anchorName).toBe('--existing-anchor')
   })
 
-  it('portal mode skips the frame when getAnchorRect returns null (no menu until a rect exists)', () => {
-    render(
-      <Menu
-        portal
-        open
-        getAnchorRect={() => null}
-        anchor={null}
-        items={items}
-        onSelect={() => {}}
-        onClose={() => {}}
-      />)
+  it('waits for an external anchor before displaying the portal menu', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    render(<Menu portal open anchorRef={anchor} anchor={null} items={items} onClose={() => {}} />)
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('follows an anchor moving without scroll or resize and stops tracking when closed or unmounted', () => {
-    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
-    let rect = new DOMRect(40, 100, 32, 28)
-    const getAnchorRect = vi.fn(() => rect)
-    const props = { portal: true, anchor: null, items, getAnchorRect, onClose: () => {} }
-    try {
-      const view = render(<Menu {...props} open />)
-      rect = new DOMRect(140, 180, 32, 28)
-      act(() => { vi.advanceTimersToNextFrame() })
-      expect(screen.getByRole('menu').style.left).toBe('140px')
-      expect(screen.getByRole('menu').style.top).toBe('212px')
-
-      view.rerender(<Menu {...props} open={false} />)
-      getAnchorRect.mockClear()
-      act(() => { vi.advanceTimersToNextFrame() })
-      expect(getAnchorRect).not.toHaveBeenCalled()
-
-      view.rerender(<Menu {...props} open />)
-      view.unmount()
-      getAnchorRect.mockClear()
-      act(() => { vi.advanceTimersToNextFrame() })
-      expect(getAnchorRect).not.toHaveBeenCalled()
-    } finally {
-      cleanup()
-      vi.useRealTimers()
+  it('focuses once an external anchor mounts and preserves row focus while it moves', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    function Fixture({ present, margin = 0 }: { present: boolean; margin?: number }) {
+      return <>{present && <button ref={anchor} style={{ marginLeft: margin }}>External</button>}
+        <Menu portal open autoFocus anchorRef={anchor} anchor={null}
+          items={[...items, { id: 'c', label: 'Gamma' }]} onClose={() => {}} /></>
     }
+    const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    try {
+      const view = render(<Fixture present={false} />)
+      expect(screen.queryByRole('menu')).toBeNull()
+      view.rerender(<Fixture present />)
+      const name = screen.getByRole('menu').style.positionAnchor
+      expect(name).toBe(anchor.current?.style.anchorName)
+      expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Alpha' }))
+      screen.getByRole('menuitem', { name: 'Gamma' }).focus()
+      view.rerender(<Fixture present margin={80} />)
+      expect(screen.getByRole('menu').style.positionAnchor).toBe(name)
+      expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Gamma' }))
+      expect(geometry).not.toHaveBeenCalled()
+    } finally { geometry.mockRestore() }
+  })
+
+  it('uses a replacement external ref for inside clicks, keyboard entry and focus return', () => {
+    const first = createRef<HTMLButtonElement>()
+    const second = createRef<HTMLButtonElement>()
+    const onClose = vi.fn()
+    function Fixture({ useSecond }: { useSecond: boolean }) {
+      return <><button ref={first}>First trigger</button><button ref={second}>Second trigger</button>
+        <Menu open portal anchor={null} anchorRef={useSecond ? second : first} items={items} onClose={onClose} /></>
+    }
+    const view = render(<Fixture useSecond={false} />)
+    view.rerender(<Fixture useSecond />)
+    fireEvent.pointerDown(second.current!)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.pointerDown(first.current!)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    second.current!.focus()
+    fireEvent.keyDown(second.current!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Alpha' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(document.activeElement).toBe(second.current)
+  })
+
+  it('leaves browser zoom and viewport panning to CSS without geometry reads or viewport listeners', () => {
+    const viewport = Object.assign(new EventTarget(), { width: 500, height: 400, offsetLeft: 40, offsetTop: 60 })
+    vi.stubGlobal('visualViewport', viewport)
+    const add = vi.spyOn(viewport, 'addEventListener')
+    const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    try {
+      const view = render(<Menu portal open align="end" anchor={<button>Open</button>} items={items} onClose={() => {}} />)
+      const menu = screen.getByRole('menu')
+      const name = menu.style.positionAnchor
+      expect(name).not.toBe('')
+      act(() => {
+        viewport.offsetLeft = 100
+        viewport.offsetTop = 120
+        viewport.height = 200
+        viewport.dispatchEvent(new Event('scroll'))
+        viewport.dispatchEvent(new Event('resize'))
+      })
+      expect(menu.style.positionAnchor).toBe(name)
+      expect(menu.style.left).toBe('')
+      expect(menu.style.top).toBe('')
+      expect(menu.style.getPropertyValue('--dsh-anchored-max-height')).toBe('')
+      expect(geometry).not.toHaveBeenCalled()
+      expect(add).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      geometry.mockRestore()
+      add.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('gives separate portal menus independent CSS anchors', () => {
+    const view = render(<>
+      <Menu portal open anchor={<button>First</button>} items={items} onClose={() => {}} />
+      <Menu portal open anchor={<button>Second</button>} items={items} onClose={() => {}} />
+    </>)
+    const menus = screen.getAllByRole('menu')
+    const first = screen.getByRole('button', { name: 'First' }).parentElement!
+    const second = screen.getByRole('button', { name: 'Second' }).parentElement!
+    expect(menus[0]!.style.positionAnchor).toBe(first.style.anchorName)
+    expect(menus[1]!.style.positionAnchor).toBe(second.style.anchorName)
+    expect(menus[0]!.style.positionAnchor).not.toBe(menus[1]!.style.positionAnchor)
+    view.unmount()
   })
 
   it('portal mode renders the list under body, positions it fixed, and still closes on outside pointerdown', () => {
@@ -709,7 +806,7 @@ describe('Menu', () => {
     // Outside the anchor wrapper subtree — overflow-clipping ancestors can't crop it.
     expect(container.contains(menu)).toBe(false)
     expect(menu.parentElement).toBe(document.body)
-    expect(menu.style.top).not.toBe('')
+    expect(menu.style.positionAnchor).not.toBe('')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Alpha' }))
     expect(onSelect).toHaveBeenCalledWith('a')
     fireEvent.pointerDown(menu)
@@ -723,14 +820,14 @@ describe('Menu', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('portal mode resolves align=end / side=top to clamped left/top coordinates', () => {
-    render(
-      <Menu portal open align="end" side="top" anchor={<span>trigger</span>} items={items} onSelect={() => {}} onClose={() => {}} />)
+  it('passes top-end placement to CSS without writing measured coordinates', () => {
+    render(<Menu portal open align="end" side="top" anchor={<span>trigger</span>}
+      items={items} onSelect={() => {}} onClose={() => {}} />)
     const menu = screen.getByRole('menu')
-    expect(menu.style.left).not.toBe('')
-    expect(menu.style.top).not.toBe('')
-    expect(menu.style.right).toBe('')
-    expect(menu.style.bottom).toBe('')
+    expect(menu.getAttribute('data-anchor-side')).toBe('top')
+    expect(menu.getAttribute('data-anchor-align')).toBe('end')
+    expect(menu.style.positionAnchor).not.toBe('')
+    for (const edge of ['left', 'top', 'right', 'bottom'] as const) expect(menu.style[edge]).toBe('')
   })
 
   it('renders footer rows in a pinned section below the items; they still select', () => {
@@ -751,7 +848,7 @@ describe('Menu', () => {
     expect(onSelect).toHaveBeenCalledWith('new')
   })
 
-  it('caps the list height for internal scrolling unless a submenu row is present', () => {
+  it('caps the list height for internal scrolling including menus with submenus', () => {
     const { rerender } = render(
       <Menu open anchor={<span>trigger</span>} items={items} onSelect={() => {}} onClose={() => {}} />)
     expect(screen.getByRole('menu').className).toMatch(/scrollable/)
@@ -763,8 +860,10 @@ describe('Menu', () => {
         onSelect={() => {}}
         onClose={() => {}}
       />)
-    expect(screen.getByRole('menu').className).not.toMatch(/scrollable/)
+    expect(screen.getByRole('menu').className).toMatch(/scrollable/)
   })
+
+
 })
 
 describe('Modal', () => {
@@ -793,6 +892,22 @@ describe('Modal', () => {
     const mask = document.querySelector('[aria-hidden="true"]') as HTMLElement
     fireEvent.click(mask)
     expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('places a decorative warning icon in the title only for warning dialogs', () => {
+    const view = render(<Modal open tone="warning" title="Confirm change" closeLabel="Close" onClose={() => {}}>
+      <p>Review the consequences.</p>
+    </Modal>)
+    const heading = screen.getByRole('heading', { name: 'Confirm change' })
+    const icon = heading.querySelector('svg')
+    expect(icon).not.toBeNull()
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.getByText('Review the consequences.').querySelector('svg')).toBeNull()
+    view.rerender(<Modal open title="Confirm change" closeLabel="Close" onClose={() => {}}>Body</Modal>)
+    expect(screen.getByRole('heading', { name: 'Confirm change' }).querySelector('svg')).toBeNull()
+    view.rerender(<Modal open headless tone="warning" title="Confirm change" onClose={() => {}}>Body</Modal>)
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.getByRole('dialog').querySelector('svg')).toBeNull()
   })
 
   it('renders headless content without the default close chrome', () => {

@@ -12,12 +12,29 @@ interface Provider {
   resolve(target: ContextMenuTarget, signal: AbortSignal): readonly MenuAction[] | Promise<readonly MenuAction[]>
 }
 
+/**
+ * Whether a provider answered asynchronously. Unlike `instanceof Promise`, this
+ * also holds for a Promise from another window, such as the answer of a
+ * provider that runs in an isolated script realm.
+ * @param result - the provider's answer.
+ * @returns true for a pending answer.
+ */
+function isPending(result: readonly MenuAction[] | Promise<readonly MenuAction[]>): result is Promise<readonly MenuAction[]> {
+  return 'then' in result && typeof result.then === 'function'
+}
+
 /** React-free registry; each occurrence captures the providers registered at opening. */
 export class MenuRegistry {
+  private readonly kindsSource = createSnapshotStore<readonly (keyof ContextMenuTargetMap)[]>([])
+  /** Registered target kinds, independent of asynchronous action availability. */
+  readonly registeredKinds: ObservableSnapshot<readonly (keyof ContextMenuTargetMap)[]> = this.kindsSource
   private readonly providers = new Map<string, Provider>()
   private readonly occurrences = new Set<() => void>()
   private disposed = false
-  constructor(private readonly failed: (message?: string) => void, private readonly timeoutMs?: number) {}
+  constructor(
+    private readonly failed: (message?: string) => void,
+    private readonly timeoutMs: () => number | undefined = () => undefined,
+  ) {}
 
   /**
    * Register actions for subsequent openings.
@@ -34,9 +51,11 @@ export class MenuRegistry {
       resolve: (target, signal) => input.resolve(target.value as ContextMenuTargetMap[K], signal),
     }
     this.providers.set(key, provider)
+    this.publishKinds()
     return () => {
       if (provider.lifetime.signal.aborted) return
       this.providers.delete(key)
+      this.publishKinds()
       provider.lifetime.abort()
     }
   }
@@ -103,16 +122,18 @@ export class MenuRegistry {
         preparing = undefined
         try {
           const result = provider.resolve(target, signal)
-          if (result instanceof Promise) clear()
-          preparing = result instanceof Promise ? new Promise<void>((settle) => {
-            const timer = this.timeoutMs === undefined ? undefined : setTimeout(() => {
-              deadline.abort(); this.failed()
-            }, this.timeoutMs)
-            const finish = (): void => { clearTimeout(timer); signal.removeEventListener('abort', finish); settle() }
-            signal.addEventListener('abort', finish, { once: true })
-            void result.then(accept).catch(() => { if (!signal.aborted) this.failed() }).finally(finish)
-          }) : undefined
-          if (!(result instanceof Promise)) accept(result)
+          if (isPending(result)) {
+            clear()
+            preparing = new Promise<void>((settle) => {
+              const timeoutMs = this.timeoutMs()
+              const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+                deadline.abort(); this.failed()
+              }, timeoutMs)
+              const finish = (): void => { clearTimeout(timer); signal.removeEventListener('abort', finish); settle() }
+              signal.addEventListener('abort', finish, { once: true })
+              void result.then(accept).catch(() => { if (!signal.aborted) this.failed() }).finally(finish)
+            })
+          } else accept(result)
         } catch (_error) { if (!signal.aborted) { clear(); this.failed() } }
       }
       const subscriptions: (() => void)[] = []
@@ -156,5 +177,13 @@ export class MenuRegistry {
     for (const dispose of this.occurrences) dispose()
     for (const provider of this.providers.values()) provider.lifetime.abort()
     this.providers.clear()
+    this.publishKinds()
+  }
+
+  private publishKinds(): void {
+    const kinds = [...new Set([...this.providers.values()].map(provider => provider.kind))].sort()
+    const previous = this.kindsSource.getSnapshot()
+    if (kinds.length === previous.length && kinds.every((kind, index) => kind === previous[index])) return
+    this.kindsSource.set(kinds)
   }
 }

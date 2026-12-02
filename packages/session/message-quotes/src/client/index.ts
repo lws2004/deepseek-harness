@@ -12,7 +12,7 @@ import { en, ja, es, fr, de, ru, pt, NS, zh, type MessageQuotesKey } from './loc
 
 export type {} from './quote-rule.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Quote selection action copy. */
     messageQuotes: MessageQuotesKey
@@ -40,7 +40,7 @@ export function apply(ctx: Context): void {
       if (binding === undefined) return
       const session = binding.session.getSnapshot()
       if (session.removed || (session.subagent !== null
-        && (session.subagent.address.mode !== 'continuable' || session.subagent.parentAvailable !== true))) return
+        && session.subagent.address.mode !== 'continuable')) return
       request.open()
     },
   }), 'message-quotes: selection interaction')

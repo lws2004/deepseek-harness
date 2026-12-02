@@ -11,8 +11,8 @@
     - button "查看 子智能体": 子智能体
     - text: 设置子智能体的递归层级、数量和模型。
   - listitem:
-    - button "查看 网页搜索": 网页搜索
-    - text: 设置 DeepSeek 的搜索提供方。
+    - button "查看 网页搜索与获取": 网页搜索与获取
+    - text: 选择网页搜索与网页获取使用的提供方。
   - listitem:
     - button "查看 Agent 循环": Agent 循环
     - text: 控制 Agent 派发工具调用的方式。
@@ -23,15 +23,15 @@
 - button "更多"
 - list:
   - listitem:
-    - button "查看 智能体团队": 智能体团队
-    - text: 实验性 让与你对话的智能体把工作分给有名字的队友，在共享任务看板上跟踪进度，并汇总队友的结果向你汇报。
-    - status
-    - switch "启用 智能体团队"
-  - listitem:
     - button "查看 语音输入": 语音输入
-    - text: 实验性 在本机使用 SenseVoice 转写录音，首次使用需安装依赖。
+    - text: 实验性 登录 DeepSeek 账号或配置 API Key 后使用云端识别转写录音，也可以下载本地 SenseVoice 模型。
     - status
     - switch "启用 语音输入"
+  - listitem:
+    - button "查看 语音朗读": 语音朗读
+    - text: 实验性 登录 DeepSeek 账号或配置 API Key 后，朗读助手回复。使用 DeepSeek 云端语音合成，按字符计费。
+    - status
+    - switch "启用 语音朗读"
   - listitem:
     - button "查看 自定义插件索引": 自定义插件索引
     - text: 实验性 在插件页添加“发现”标签页，从你添加的插件索引中浏览和安装插件。
@@ -44,9 +44,14 @@
     - switch "启用 自动授权审查"
   - listitem:
     - button "查看 变更请求与工作树": 变更请求与工作树
-    - text: 实验性 跟踪每个会话的变更请求及其检查与评审，新会话也可以在 Git 工作树中开始；GitHub 通过 gh 命令行访问。
+    - text: 实验性 在会话侧栏集中跟踪关联的代码变更请求，支持 GitHub PR 以及 GitLab MR：查看检查状态、评审意见与代码差异，并把修改建议交给智能体继续处理。也可查看本地改动，用独立工作树隔离任务。GitHub 功能需要本机安装 gh 并登录。GitLab 合并请求需要本机安装 glab 并登录。
     - status
     - switch "启用 变更请求与工作树"
+  - listitem:
+    - button "查看 连接器": 连接器
+    - text: 实验性 在“插件”页新增“连接器”标签，可查看、安装和打开官方连接器。
+    - status
+    - switch "启用 连接器"
 - heading "已安装插件" [level=3]
 - list:
   - listitem:

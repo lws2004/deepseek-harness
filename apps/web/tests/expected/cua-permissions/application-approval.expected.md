@@ -1,8 +1,9 @@
 - text: Waiting for approval
 - group "Approval details":
   - strong: Fixture
-  - text: Allow computer use to launch, read, capture and control this application?
-  - paragraph: Allowing or denying applies to every version and copy sharing the same application identity. Session access and denial apply only to this conversation.
+  - text: Allow agent to control this application via computer use?
+  - button "Risks"
+  - paragraph: Once allowed, the agent can view and operate this app. You can manage app permissions anytime in plugin settings.
 - button "Reject"
 - button "Allow for this session"
 - button "Always allow"

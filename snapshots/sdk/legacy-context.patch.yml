@@ -21,3 +21,9 @@
 
 - id: tool-plugin-manager
   disabled: true
+
+- id: tool-document
+  disabled: true
+
+- id: tool-cordis
+  disabled: true
