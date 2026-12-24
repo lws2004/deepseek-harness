@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
-import SessionPersistence, { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
-import type { SessionHandle, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionProjectionCache, { projectionCacheDomainSpec } from '@deepseek-ai/dsh-session-projection-cache'
 import type { CheckpointRecord } from '@deepseek-ai/dsh-session-projection-cache'
@@ -23,7 +25,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import WorkspaceRegistry, { WorkspaceId, workspaceDomainSpec } from '@deepseek-ai/dsh-workspace'
-import type { WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
+import type { EnvironmentId, WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolSessionList from '../src/index.ts'
 
@@ -35,24 +37,6 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
-
-class HeaderPersistence extends SessionPersistence {
-  readonly headers: SessionHeader[]
-
-  constructor(ctx: Context, config: { headers: SessionHeader[] }) {
-    super(ctx)
-    this.headers = config.headers
-  }
-
-  override create = vi.fn((): Promise<SessionHandle> => Promise.reject(new Error('listing must not create a stored Session')))
-  override open = vi.fn((): Promise<SessionHandle> => Promise.reject(new Error('listing must not open an event log')))
-  override flush = vi.fn((): Promise<void> => Promise.resolve())
-  override stat = vi.fn((): Promise<SessionPersistenceSnapshot | undefined> => Promise.reject(new Error('listing must not stat each Session')))
-  override list = vi.fn((options?: SessionPersistenceListOptions): Promise<SessionPersistenceSnapshot[]> => {
-    options?.signal?.throwIfAborted()
-    return Promise.resolve(this.headers.map(header => ({ header, revision: SessionPersistenceRevision(`rev-${header.id}`) })))
-  })
-}
 
 class ListingQuery extends SessionQueryEngine {
   override searchSessions(): Promise<SessionSearchPage<SessionSearchHit>> {
@@ -68,13 +52,25 @@ function header(id: string, createdAt: number, options: Partial<Pick<SessionHead
   return { id: SessionId(id), version: SESSION_FORMAT_VERSION, createdAt, isSeeded: false, ...options }
 }
 
-function workspace(path: string, sessionIds: string[] = [], title = 'Workspace'): WorkspaceRecord {
+/** One stored Workspace with the directories of the environment its record names. */
+interface StoredWorkspace {
+  readonly id: string
+  /** Directories of the default environment, the main directory first. */
+  readonly directories: readonly [string, ...string[]]
+  readonly record: WorkspaceRecord
+}
+
+function workspace(id: string, directories: readonly [string, ...string[]], sessionIds: string[] = [], title = 'Workspace'): StoredWorkspace {
   return {
-    path,
-    title,
-    sessionIds: sessionIds.map(SessionId),
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-02T00:00:00.000Z',
+    id,
+    directories,
+    record: {
+      title,
+      defaultEnvironmentId: `${id}-env` as EnvironmentId,
+      sessionIds: sessionIds.map(SessionId),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    },
   }
 }
 
@@ -102,7 +98,7 @@ async function directory(): Promise<string> {
 
 async function mount(options: {
   headers?: SessionHeader[]
-  workspaces?: Array<[string, WorkspaceRecord]>
+  workspaces?: StoredWorkspace[]
   archived?: string[]
   cached?: Array<[string, CheckpointRecord]>
   cache?: boolean
@@ -111,6 +107,7 @@ async function mount(options: {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt)
@@ -120,10 +117,17 @@ async function mount(options: {
   await ctx.plugin(StorageJson, { root: await directory() })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   const workspaceDomain = await ctx.storageDomain.open(workspaceDomainSpec)
-  for (const [id, record] of workspaces) await workspaceDomain.table('workspaces').put(WorkspaceId(id), record)
+  for (const { id, directories: [main, ...rest], record } of workspaces) {
+    await workspaceDomain.table('environments').put(record.defaultEnvironmentId, {
+      resources: [{ kind: 'dir', path: main }, ...rest.map(path => ({ kind: 'dir' as const, path }))],
+      createdAt: record.createdAt,
+      updatedAt: record.createdAt,
+    })
+    await workspaceDomain.table('workspaces').put(WorkspaceId(id), record)
+  }
   await workspaceDomain.global.set({
     initialized: true,
-    workspaceIds: workspaces.map(([id]) => WorkspaceId(id)),
+    workspaceIds: workspaces.map(({ id }) => WorkspaceId(id)),
     archivedSessionIds: (options.archived ?? []).map(SessionId),
     pinnedSessionIds: [],
   })
@@ -131,7 +135,13 @@ async function mount(options: {
   const cacheDomain = await ctx.storageDomain.open(projectionCacheDomainSpec)
   for (const [id, record] of options.cached ?? []) await cacheDomain.table('sessions').put(SessionId(id), record)
   await cacheDomain.close()
-  await ctx.plugin(HeaderPersistence, { headers: options.headers ?? [] })
+  // Stored headers are real empty logs of the JSONL backend; the listing reads them from the index alone.
+  await ctx.plugin(JsonlSessionPersistence, { root: join(await directory(), 'sessions'), compression: 'none' })
+  for (const header of options.headers ?? []) {
+    const stored = await ctx.sessionPersistence.create(header)
+    await stored.flush()
+    await stored.close()
+  }
   await ctx.plugin(WorkspaceRegistry)
   if (options.cache !== false) {
     await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 1000, writeIntervalMs: 60_000 })
@@ -141,7 +151,8 @@ async function mount(options: {
   const fiber = await ctx.plugin(ToolSessionList)
   const read = vi.spyOn(ctx.sessionQuery, 'readSession')
   const titles = vi.spyOn(ctx.sessionQuery, 'readTitleSnapshots')
-  const open = vi.spyOn(ctx.sessionPersistence, 'open')
+  const open = vi.spyOn(ctx.sessionPersistence, 'open').mockRejectedValue(new Error('listing must not open an event log'))
+  vi.spyOn(ctx.sessionPersistence, 'stat').mockRejectedValue(new Error('listing must not stat each Session'))
   let callId = 0
   return {
     ctx,
@@ -172,16 +183,17 @@ function prompt(session: Session) {
 }
 
 describe('read-only Session list tools', () => {
-  it('lists empty Workspaces in registry order and applies offset after that order', async () => {
+  it('lists empty Workspaces in registry order with the main directory of their environment and applies offset after that order', async () => {
     const path = await directory()
     const secondPath = join(path, 'second')
     await mkdir(secondPath)
-    const first = workspace(path, [], 'First')
-    const second = workspace(secondPath, [], 'Second')
-    const mounted = await mount({ workspaces: [['z-workspace', first], ['a-workspace', second]] })
-    const rows = [first, second].map((record, index) => ({
-      workspace_id: index === 0 ? 'z-workspace' : 'a-workspace',
-      title: record.title, path: record.path, created_at: record.createdAt, updated_at: record.updatedAt,
+    const first = workspace('z-workspace', [path], [], 'First')
+    // Only the first resource of an environment is reported.
+    const second = workspace('a-workspace', [secondPath, path], [], 'Second')
+    const mounted = await mount({ workspaces: [first, second] })
+    const rows = [first, second].map(({ id, directories: [main], record }) => ({
+      workspace_id: id,
+      title: record.title, path: main, created_at: record.createdAt, updated_at: record.updatedAt,
     }))
     expect(value(await mounted.call('list_workspace'))).toEqual(rows)
     expect(value(await mounted.call('list_workspace', { limit: 1, offset: 1 }))).toEqual([rows[1]])
@@ -194,10 +206,11 @@ describe('read-only Session list tools', () => {
     const live = header('live', 20)
     const missing = header('missing', 30)
     const mounted = await mount({
-      headers: [cold, live, missing],
+      headers: [cold, missing],
       cached: [['cold', checkpoint(cold, 'Cold title', 100)], ['live', checkpoint(live, 'Old title', 90)]],
     })
-    const session = mounted.ctx.sessions.create(live.id, { meta: { createdAt: live.createdAt } })
+    // The live row is created on the mounted provider, so the backend stores it beside the cold ones.
+    const session = await createLiveSession(mounted.ctx, { id: live.id, meta: { createdAt: live.createdAt } })
     expect(value(await mounted.call('list_session'))).toEqual([
       item('cold', 10, 100, 'Cold title'), item('missing', 30), item('live', 20),
     ])
@@ -211,6 +224,15 @@ describe('read-only Session list tools', () => {
     expect(mounted.read).not.toHaveBeenCalled()
     expect(mounted.titles).not.toHaveBeenCalled()
     expect(mounted.open).not.toHaveBeenCalled()
+  })
+
+  it('fails the listing with the thrown value of a live title unit stopped by a failed transition', async () => {
+    const live = header('live', 20)
+    const mounted = await mount({ headers: [] })
+    await createLiveSession(mounted.ctx, { id: live.id, meta: { createdAt: live.createdAt } })
+    const failure = new Error('title unit stopped')
+    vi.spyOn(mounted.ctx.sessionProjections, 'getProjections').mockReturnValue({ asOfSeq: -1, values: {}, meta: {}, error: failure })
+    expect((await mounted.call('list_session')).error?.message).toContain('title unit stopped')
   })
 
   it('uses creation time and null titles when the optional projection cache is not mounted', async () => {
@@ -262,8 +284,8 @@ describe('read-only Session list tools', () => {
         header('other-member', 60, { cwd: otherPath }),
       ],
       workspaces: [
-        ['primary', workspace(path, ['parent', 'member', 'assigned-child'])],
-        ['other', workspace(otherPath, ['other-member'])],
+        workspace('primary', [path], ['parent', 'member', 'assigned-child']),
+        workspace('other', [otherPath], ['other-member']),
       ],
       archived: ['parent'],
     })
@@ -325,6 +347,7 @@ describe('read-only Session list tools', () => {
     for (const name of ['list_workspace', 'list_session']) {
       const tool = mounted.ctx.tools.get(name)
       expect(tool?.isConcurrencySafe?.({})).toBe(true)
+      expect(tool?.host).toBe('independent')
       expect(tool?.presentCall?.({})).toMatchObject({ card: 'generic', kind: 'read' })
     }
     const page = { limit: 5, offset: 10 }

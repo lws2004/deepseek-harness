@@ -49,7 +49,7 @@ it.each([false, true])('shows the new-session shortcut on keyboard focus with to
 it.each([false, true])('keeps workspace and archived search actions reachable with touch=%s', async (hasTouch) => {
   const scaffold = await launchWebScaffold()
   onTestFinished(() => scaffold.close())
-  const fixture = createChatScrollFixture({ markerPrefix: 'ROW_ACTIONS', title: 'Archived row actions', turns: 1 })
+  const fixture = await createChatScrollFixture({ markerPrefix: 'ROW_ACTIONS', title: 'Archived row actions', turns: 1 })
   const id = await seedSession(scaffold, fixture.log, 'row-actions')
   const browser = await chromium.launch()
   onTestFinished(() => browser.close())
@@ -79,7 +79,7 @@ it.each([false, true])('keeps workspace and archived search actions reachable wi
   expect(await menu.isVisible()).toBe(hasTouch)
   if (!hasTouch) await project.hover()
   await activate(menu)
-  await page.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: 'Edit workspace…', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   if (!hasTouch) await project.hover()
   await activate(page.getByRole('button', { name: 'New session in workspace', exact: true }))
@@ -148,7 +148,7 @@ it.each([false, true])('keeps workspace and archived search actions reachable wi
 it.each([false, true])('keeps actions and focus usable with touch=%s across layout widths', async (hasTouch) => {
   const scaffold = await launchWebScaffold()
   onTestFinished(() => scaffold.close())
-  const fixture = createChatScrollFixture({ markerPrefix: 'HOVER', title: 'Hover input', turns: 1 })
+  const fixture = await createChatScrollFixture({ markerPrefix: 'HOVER', title: 'Hover input', turns: 1 })
   const id = await seedSession(scaffold, fixture.log, 'hover-input')
   const browser = await chromium.launch()
   onTestFinished(() => browser.close())

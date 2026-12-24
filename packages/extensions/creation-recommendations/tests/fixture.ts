@@ -13,7 +13,7 @@ import * as SkillTool from '@deepseek-ai/dsh-tool-skill'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import ActionCards, { type ActionCardId } from '@deepseek-ai/dsh-action-cards'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { BundleInfo, ChangeResult } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, ChangeResult, ListBundlesOptions } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { SubagentActivationSpec, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import * as CreationRecommendations from '../src/index.ts'
 import type { PageData } from '../src/types.ts'
@@ -43,7 +43,25 @@ export async function writeBundle(directory: string, name: string): Promise<void
   await writeFile(join(directory, 'index.js'), 'export function apply(ctx) { ctx.provide("createdCounter", true) }\n')
 }
 
-export async function fixture(initial?: PageCardState) {
+/** Write the standalone package that a Creator hands back after its checks.
+ * @param cwd - This run's working directory.
+ * @param name - Reserved package name.
+ * @returns The delivered package directory.
+ */
+export async function deliverBundle(cwd: string, name: string): Promise<string> {
+  const directory = join(cwd, 'bundle')
+  await mkdir(directory)
+  await writeBundle(directory, name)
+  return directory
+}
+
+/**
+ * Mount the plugin over a controlled Creator and profile manager.
+ * @param initial - page decision recorded before the plugin loads.
+ * @param profile - name of the Host's profile, which is `desktop` in the Desktop app.
+ * @returns the context, the root agent, the service mocks and the card helpers.
+ */
+export async function fixture(initial?: PageCardState, profile = 'web') {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-creation-'))
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }) })
@@ -55,7 +73,11 @@ export async function fixture(initial?: PageCardState) {
   await ctx.plugin(ActionCards)
   const bundles: BundleInfo[] = []
   const manager = {
-    listBundles: vi.fn(async (): Promise<BundleInfo[]> => bundles),
+    listBundles: vi.fn(async (options?: ListBundlesOptions): Promise<BundleInfo[]> => {
+      const names = options?.names
+      if (names === undefined) return bundles
+      return bundles.filter(bundle => names.includes(bundle.name))
+    }),
     installBundle: vi.fn(async (path: string): Promise<ChangeResult> => {
       bundles.push(installedBundle(current()!.bundleName!))
       return { application: 'applied', changed: true, stage: 'install', target: path }
@@ -76,7 +98,7 @@ export async function fixture(initial?: PageCardState) {
   ctx.provide('subagents', { startActivation })
   const workspace = join(directory, 'workspace')
   await mkdir(workspace)
-  ctx.provide('profileContext', { dir: directory, cwd: workspace })
+  ctx.provide('profileContext', { name: profile, dir: directory, cwd: workspace })
   const agentHandle = await ctx.agents.create({ sessionId: brandString<SessionId>('creation-root'), meta: { cwd: workspace } })
   const agent = agentHandle.agent
   const events: SessionEvent[] = []
@@ -104,8 +126,8 @@ export async function fixture(initial?: PageCardState) {
       ? { slot, ...customLocation === undefined ? {} : { customLocation } } : undefined)
   const complete = async () => {
     const spec = await entered.promise
-    await writeBundle(spec.cwd!, current()!.bundleName!)
-    result.resolve({ output: [], stopReason: 'completed', structured: { ready: true } })
+    await deliverBundle(spec.cwd!, current()!.bundleName!)
+    result.resolve({ output: [], stopReason: 'completed' })
     // Bundle validation and the profile copy perform real filesystem I/O within the test's lane budget.
     await vi.waitFor(() => { expect(current()?.phase).toBe('installed') }, { timeout: TestRunner.getCurrentTest()!.timeout })
     return spec

@@ -7,6 +7,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
+import { CONNECTOR_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { isPluginStopping } from '@deepseek-ai/dsh-action-cards'
 import type { ActionCardDecision, ActionCardId, ActionCardProposalOf, ActionCardResult } from '@deepseek-ai/dsh-action-cards'
@@ -14,14 +15,14 @@ import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type { BundleInfo, ChangeResult } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-skill'
 import { CONNECTORS_TAB_BUNDLE } from './connectors.ts'
-import { eligible, registerOfficialPluginsSkill, targetOf } from './skill.ts'
+import { eligible, registerOfficialPluginsSkill, runsInDesktop, targetOf } from './skill.ts'
 import type { PluginData, PluginDetails, PluginPhase, RecommendationDetails } from './types.ts'
 export type * from './types.ts'
 
 export const name = 'plugin-recommendations'
 
 /** Services the plugin uses; `actionCards` owns card state and user actions. */
-export const inject = ['pluginManager', 'agents', 'skills', 'actionCards']
+export const inject = ['pluginManager', 'profileContext', 'agents', 'skills', 'actionCards']
 
 declare module '@deepseek-ai/cordis' {
   interface Context { pluginRecommendations: PluginRecommendations }
@@ -131,7 +132,8 @@ export class PluginRecommendations extends TypertRemoteService {
     const proposal = ownEntry(this.ctx.actionCards.view(agent.session).proposals, cardId)
     const details = proposal?.action === ACTION ? detailsSchema.safeParse(proposal.details) : undefined
     if (details?.success !== true) return { status: 'refused', reason: 'unknown' }
-    const target = targetOf(await this.ctx.pluginManager.listBundles(), details.data.name)
+    const { name } = details.data
+    const target = targetOf(await this.ctx.pluginManager.listBundles({ names: [name] }), name, runsInDesktop(this.ctx))
     if (target === undefined) return { status: 'refused', reason: 'unavailable' }
     if (target.kind === 'install') return { status: 'installable', title: target.connector.meta.title, description: target.connector.meta.description }
     const { bundle, connector } = target
@@ -154,7 +156,7 @@ export class PluginRecommendations extends TypertRemoteService {
     // Held from the start, like enabling: an unload while the catalog is read still records the outcome.
     const cards = this.ctx.actionCards
     if (ownEntry(cards.view(agent.session).decisions, proposal.cardId)?.phase !== 'unconfirmed') return
-    const bundle = (await this.ctx.pluginManager.listBundles()).find(item => item.name === proposal.details.name)
+    const [bundle] = await this.ctx.pluginManager.listBundles({ names: [proposal.details.name] })
     if (bundle?.enabled === true) cards.record(agent, { cardId: proposal.cardId, action: ACTION, phase: 'enabled' })
   }
 
@@ -181,8 +183,11 @@ export class PluginRecommendations extends TypertRemoteService {
     const approvedBuilds = verb === 'approve' ? recordedBuilds(previous) : undefined
     if (verb === 'approve' && approvedBuilds === undefined) return refused('unavailable')
     if (previous !== undefined && previous.phase !== 'failed' && previous.phase !== 'unconfirmed') return settled(previous)
-    const bundles = await this.ctx.pluginManager.listBundles()
-    const target = targetOf(bundles, proposal.details.name)
+    const { name: packageName } = proposal.details
+    const names = [packageName]
+    if (CONNECTOR_BUNDLES.some(bundle => bundle === packageName)) names.push(CONNECTORS_TAB_BUNDLE)
+    const bundles = await this.ctx.pluginManager.listBundles({ names })
+    const target = targetOf(bundles, packageName, runsInDesktop(this.ctx))
     if (target === undefined) return refused('unavailable')
     let refusal = this.changeRefusal(agent)
     if (refusal === undefined && target.connector !== undefined) {
@@ -219,7 +224,7 @@ export class PluginRecommendations extends TypertRemoteService {
   /** Switch on the Connectors tab before a connector action; a failure is logged and the action continues. */
   private async showConnectorsTab(bundles: readonly BundleInfo[]): Promise<void> {
     const tab = bundles.find(item => item.name === CONNECTORS_TAB_BUNDLE)
-    if (tab === undefined || !eligible(tab) || tab.enabled) return
+    if (tab === undefined || !eligible(tab, runsInDesktop(this.ctx)) || tab.enabled) return
     try {
       // Like the card's own change, an unload ends only this wait; the caller then checks again that it may change the profile.
       const result = await Promise.race([this.ctx.pluginManager.setBundleEnabled(tab.name, true), this.stopped.promise])

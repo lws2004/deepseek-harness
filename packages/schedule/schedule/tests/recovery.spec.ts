@@ -68,21 +68,21 @@ const repairedTask = {
 
 it.each([
   ['{broken json', 'malformed-medium'],
-  [encoded({ 'a-good': oldTask, 'z-broken': repairedTask }, 3), 'version-mismatch'],
+  [encoded({ 'a-good': oldTask, 'z-broken': repairedTask }, 4), 'version-mismatch'],
   [encoded({ 'a-good': oldTask, 'z-broken': { invalid: true } }), 'invalid-record'],
 ])('rejects startup on an invalid store without writes and reads it after repair %#', async (broken, code) => {
   const { root, path } = await rootWith({}, broken)
   let observed: {
     ctx: Context
     facility: DomainFacility
-    agent: ReturnType<typeof agentFor>
+    agent: Awaited<ReturnType<typeof agentFor>>
     resolveCalls: () => number
   } | undefined
   const changed = vi.fn()
   await expect(harness({
     backend: new JsonStorageBackend(root), onContext: ctx => contexts.push(ctx),
     beforeService: async (ctx, facility) => {
-      const agent = agentFor(ctx)
+      const agent = await agentFor(ctx)
       ctx.effect(() => ctx.agents.enter(agent))
       ctx.on('schedule/changed', changed)
       const resolve = vi.spyOn(ctx.sessionController, 'resolveAgent')
@@ -114,7 +114,7 @@ it.each([
 
 it.each([
   ['{broken json', 'malformed-medium'],
-  [3, 'version-mismatch'],
+  [4, 'version-mismatch'],
   [{ status: 'inactive' }, 'invalid-record'],
 ] as const)('rejects startup on an invalid task file without rewriting it and starts after repair %#', async (
   broken,

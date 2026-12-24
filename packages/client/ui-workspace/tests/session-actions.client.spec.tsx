@@ -11,7 +11,7 @@ import { contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-c
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { EnvironmentId, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -63,7 +63,7 @@ const sessions: SessionListState = {
 // arrives through its injected Set hooks, never through this seat.
 const workspaces: WorkspaceSnapshot = {
   items: [{
-    workspaceId: 'alpha' as WorkspaceId, path: '/projects/alpha', title: 'alpha', sessionIds: [one.id],
+    workspaceId: 'alpha' as WorkspaceId, defaultEnvironmentId: 'env-alpha' as EnvironmentId, path: '/projects/alpha', title: 'alpha', sessionIds: [one.id],
     createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   }],
   archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
@@ -637,6 +637,41 @@ describe('RowActionToast', () => {
     expect(callOrder(dismissToast, 1)).toBeLessThan(callOrder(showArchived))
     expect(undoArchive).toHaveBeenCalledOnce()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reports a Workspace archive count with the filter action and no undo', async () => {
+    const { dismissToast, showArchived, notify } = await toastSurface()
+    notify({ kind: 'workspaceSessionsArchived', count: 3 })
+    expect(screen.getByRole('alert').textContent).toBe('已归档 3 个会话，可筛选已归档会话')
+    expect(screen.queryByRole('button', { name: '撤销' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '筛选已归档会话' }))
+    expect(dismissToast).toHaveBeenCalledOnce()
+    expect(showArchived).toHaveBeenCalledOnce()
+  })
+
+  it('treats a view without a persisted filter as hidden for the Workspace archive notice', async () => {
+    const { notify } = await toastSurface({})
+    notify({ kind: 'workspaceSessionsArchived', count: 2 })
+    expect(screen.getByRole('alert').textContent).toBe('已归档 2 个会话，可筛选已归档会话')
+  })
+
+  it.each(['show', 'only'] as const)('omits the Workspace archive filter action while the %s filter shows archived rows', async (archivedFilter) => {
+    const { notify } = await toastSurface({ archivedFilter })
+    notify({ kind: 'workspaceSessionsArchived', count: 2 })
+    expect(screen.getByRole('alert').textContent).toBe('已归档 2 个会话')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    [{ kind: 'workspaceSessionsArchived', count: 1 } as const, 'Archived 1 session. You can filter archived sessions'],
+    [{ kind: 'workspaceSessionsArchived', count: 2 } as const, 'Archived 2 sessions. You can filter archived sessions'],
+    [{ kind: 'workspaceSessionsActive', count: 1 } as const, '1 session is still running. Stop it and try again.'],
+    [{ kind: 'workspaceSessionsActive', count: 2 } as const, '2 sessions are still running. Stop them and try again.'],
+    [{ kind: 'workspaceSessionsArchiveFailed' } as const, 'Archive failed. Try again later.'],
+  ])('renders the Workspace archive notice %o in English', async (notice, text) => {
+    const { notify } = await toastSurface(undefined, tEn)
+    notify(notice)
+    expect(screen.getByRole('alert').textContent).toBe(text)
   })
 
   it('treats a view without a persisted filter as the hidden default and keeps the filter action', async () => {

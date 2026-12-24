@@ -38,7 +38,7 @@ async function fixture(
   target: DesktopPackageTargetName,
   version = '1.2.3',
   environment: 'test' | 'production' = 'test',
-  channel: 'nightly' | 'stable' = 'nightly',
+  channel: 'nightly' | 'stable' | 'develop' = 'nightly',
 ): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-upload-'))
   temporaryDirectories.push(root)
@@ -121,7 +121,7 @@ describe('desktop upload plan', () => {
     const published = []
     for (const environment of ['production', 'test'] as const) {
       for (const target of ['mac-arm64', 'mac-x64', 'win-x64'] as const) {
-        const paths = await fixture(target, '1.2.3', environment)
+        const paths = await fixture(target, '1.2.3', environment, 'stable')
         const plan = await createDesktopUploadPlan(target, { ...paths, latest: true })
         const loopback = await startCosLoopback()
         try {
@@ -151,7 +151,7 @@ describe('desktop upload plan', () => {
   })
 
   it('allows an explicitly selected production prerelease at the fixed installer URL', async () => {
-    const paths = await fixture('win-x64', '1.2.3-alpha.4', 'production')
+    const paths = await fixture('win-x64', '1.2.3-alpha.4', 'production', 'stable')
     const plan = await createDesktopUploadPlan('win-x64', { ...paths, latest: true })
     expect(plan.version).toBe('1.2.3-alpha.4')
     expect(plan.artifacts).toHaveLength(1)
@@ -163,7 +163,7 @@ describe('desktop upload plan', () => {
   })
 
   it.each(['completion', 'deployment', 'checksum'] as const)('rejects invalid %s before planning a latest upload', async (failure) => {
-    const paths = await fixture('win-x64', '1.2.3', 'production')
+    const paths = await fixture('win-x64', '1.2.3', 'production', 'stable')
     if (failure === 'completion') await rm(join(paths.artifactsRoot, 'win-x64-release.json'))
     if (failure === 'deployment') Object.assign(paths.environment, {
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'test', DOWNLOAD_TEST_ORIGIN: TEST_ORIGIN,
@@ -261,6 +261,23 @@ describe('desktop upload plan', () => {
     }
     await expect(JSON.stringify(plan.artifacts.map(({ key, contents }) => ({ key, contents })), null, 2) + '\n')
       .toMatchFileSnapshot(`./expected/test-release-upload-${target}.json`)
+  })
+
+  it('publishes the ARM64 installer and its update feed under win-arm64', async () => {
+    const plan = await createDesktopUploadPlan('win-arm64', await fixture('win-arm64'))
+    const prefix = `dsh-desk/${RELEASE_ID}`
+    const installer = `${prefix}/bin/win-arm64/deepseek-harness-1.2.3-win-arm64.exe`
+    const feed = plan.artifacts.find(file => file.channelMetadata)!
+    expect(feed.key).toBe(`${prefix}/feeds/win-arm64/nightly.yml`)
+    expect(load(feed.contents!)).toMatchObject({ files: [{ url: `${TEST_ORIGIN}/${installer}` }] })
+    expect(plan.artifacts.map(file => file.key)).toContain(installer)
+  })
+
+  it('rejects an x64 completion record copied into an ARM64 release', async () => {
+    const arm = await fixture('win-arm64')
+    const intel = await fixture('win-x64')
+    await writeFile(join(arm.artifactsRoot, 'win-arm64-release.json'), await readFile(join(intel.artifactsRoot, 'win-x64-release.json')))
+    await expect(createDesktopUploadPlan('win-arm64', arm)).rejects.toThrow(/does not match/u)
   })
 
   it('rejects a changed or missing release ID before uploading a completed package', async () => {
@@ -382,4 +399,16 @@ describe('desktop upload plan', () => {
       environment: { ...stablePaths.environment, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' },
     })).rejects.toThrow(/completion record/u)
   })
+})
+
+
+it.each(['nightly', 'develop'] as const)('rejects %s builds at fixed installer URLs even when targeting stable', async (channel) => {
+  for (const target of ['mac-arm64', 'win-x64'] as const) {
+    const paths = await fixture(target, '1.2.3', 'production', channel)
+    await expect(createDesktopUploadPlan(target, { ...paths, latest: true }))
+      .rejects.toThrow('fixed installer must be built for stable')
+    await expect(createDesktopUploadPlan(target, { ...paths, latest: true, packagedChannel: channel,
+      environment: { ...paths.environment, DSH_DESKTOP_UPDATE_CHANNEL: 'stable' },
+    })).rejects.toThrow('fixed installer must be built for stable')
+  }
 })

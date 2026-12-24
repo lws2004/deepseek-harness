@@ -10,7 +10,7 @@ import * as SkillTool from '@deepseek-ai/dsh-tool-skill'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import ActionCards, { type ActionCardId } from '@deepseek-ai/dsh-action-cards'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { BundleInfo, ChangeResult, InstallBundleOptions } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { BundleInfo, ChangeResult, InstallBundleOptions, ListBundlesOptions } from '@deepseek-ai/dsh-plugin-manager/types'
 import * as PluginRecommendations from '../src/index.ts'
 
 export const ACTION = 'enable_official_plugin'
@@ -49,7 +49,12 @@ export function logProposal(ctx: Context, agent: Agent, id = 'card-plugin-1', ar
   return brandString<ActionCardId>(id)
 }
 
-export async function fixture() {
+/**
+ * Mount the plugin over a controlled profile manager.
+ * @param profile - name of the Host's profile, which is `desktop` in the Desktop app.
+ * @returns the context, the root agent, the manager mocks and the card helpers.
+ */
+export async function fixture(profile = 'web') {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
@@ -58,13 +63,19 @@ export async function fixture() {
   await ctx.plugin(Skills)
   await ctx.plugin(SkillTool)
   const cards = await ctx.plugin(ActionCards)
+  // Every listing request, so a test can assert what a lookup asked for without reading an untyped mock record.
+  const listingRequests: (ListBundlesOptions | undefined)[] = []
   const manager = {
-    listBundles: vi.fn(async (): Promise<BundleInfo[]> => [bundle]),
+    listBundles: vi.fn(async (options?: ListBundlesOptions): Promise<BundleInfo[]> => {
+      listingRequests.push(options)
+      return [bundle]
+    }),
     setBundleEnabled: vi.fn(async (): Promise<ChangeResult> => ({ application: 'applied', changed: true, stage: 'enable', target: bundle.name, enabled: true })),
     installBundle: vi.fn(async (spec: string, _options?: InstallBundleOptions): Promise<ChangeResult> => (
       { application: 'applied', changed: true, stage: 'enable', target: spec, enabled: true })),
   }
   ctx.provide('pluginManager', manager)
+  ctx.provide('profileContext', { name: profile })
   const fiber = await ctx.plugin(PluginRecommendations)
   const handle = await ctx.agents.create({ sessionId: brandString<SessionId>('recommendations') })
   const agent = handle.agent
@@ -75,5 +86,5 @@ export async function fixture() {
     return Object.hasOwn(decisions, id) ? decisions[id] : undefined
   }
   const propose = (id?: string, args?: object, caller: Agent = agent) => logProposal(ctx, caller, id, args)
-  return { ctx, agent, handle, manager, cards, fiber, events, card, propose }
+  return { ctx, agent, handle, manager, listingRequests, cards, fiber, events, card, propose }
 }
